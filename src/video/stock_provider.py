@@ -203,8 +203,8 @@ class StockVideoProvider:
         ffmpeg = await resolve_ffmpeg(self.config.ffmpeg_path)
         # Trim or loop to match requested duration
         args = [
-            ffmpeg, "-y", "-i", str(video_path),
-            "-vf", "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30",
+            ffmpeg, "-y", "-stream_loop", "-1", "-i", str(video_path),
+            "-vf", "scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,setsar=1,fps=30",
             "-t", str(duration_seconds),
             "-c:v", "libx264", "-preset", "fast", "-crf", "23",
             "-an", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
