@@ -74,30 +74,19 @@ class StockVideoProvider:
         keywords = extract_keywords(prompt)
         self.logger.info(f"Stock search keywords: {keywords}")
 
-        # Try Wikimedia Commons first
-        # Try Wikimedia Commons first (with timeout)
-        try:
-            video_path = await asyncio.wait_for(
-                self._search_wikimedia(keywords, source_path), timeout=15.0
-            )
-            if video_path:
-                result = await self._normalize(video_path, output_path, duration_seconds)
-                source_path.unlink(missing_ok=True)
-                return result
-        except asyncio.TimeoutError:
-            self.logger.warning("Wikimedia search timed out")
+        # Public media APIs can throttle shared GitHub-hosted runners.
+        # Retry transient errors and allow archive searches enough time.
+        video_path = await self._search_wikimedia(keywords, source_path)
+        if video_path:
+            result = await self._normalize(video_path, output_path, duration_seconds)
+            source_path.unlink(missing_ok=True)
+            return result
 
-        # Fall back to Internet Archive (with timeout)
-        try:
-            video_path = await asyncio.wait_for(
-                self._search_archive(keywords, source_path), timeout=20.0
-            )
-            if video_path:
-                result = await self._normalize(video_path, output_path, duration_seconds)
-                source_path.unlink(missing_ok=True)
-                return result
-        except asyncio.TimeoutError:
-            self.logger.warning("Archive search timed out")
+        video_path = await self._search_archive(keywords, source_path)
+        if video_path:
+            result = await self._normalize(video_path, output_path, duration_seconds)
+            source_path.unlink(missing_ok=True)
+            return result
 
         # Never silently substitute a flat-color mock for real footage.
         source_path.unlink(missing_ok=True)
@@ -106,88 +95,138 @@ class StockVideoProvider:
             "Render stopped rather than producing placeholder visuals."
         )
 
+    async def _get_with_retry(self, url: str, *, params=None, timeout=60.0):
+        """GET with bounded exponential backoff for throttling and transient outages."""
+        for attempt in range(4):
+            try:
+                response = await self._client.get(
+                    url, params=params, timeout=httpx.Timeout(timeout)
+                )
+                if response.status_code == 429 or response.status_code >= 500:
+                    retry_after = response.headers.get("Retry-After")
+                    delay = min(float(retry_after), 30.0) if retry_after and retry_after.isdigit() else min(5.0 * (2 ** attempt), 30.0)
+                    self.logger.warning(
+                        f"Provider returned HTTP {response.status_code}; retrying in {delay:.0f}s "
+                        f"(attempt {attempt + 1}/4)"
+                    )
+                    if attempt < 3:
+                        await asyncio.sleep(delay)
+                        continue
+                response.raise_for_status()
+                return response
+            except (httpx.TimeoutException, httpx.TransportError) as exc:
+                if attempt == 3:
+                    self.logger.warning(f"Provider request exhausted retries: {exc}")
+                    return None
+                delay = min(3.0 * (2 ** attempt), 20.0)
+                self.logger.warning(f"Provider request failed ({exc}); retrying in {delay:.0f}s")
+                await asyncio.sleep(delay)
+            except httpx.HTTPStatusError as exc:
+                self.logger.warning(f"Provider HTTP error: {exc}")
+                return None
+        return None
+
     async def _search_wikimedia(self, keywords: str, output_path: Path) -> Path | None:
-        """Search Wikimedia Commons for video files."""
-        try:
+        """Search Wikimedia Commons, retrying rate limits and trying a broader query."""
+        query_terms = keywords.split()
+        queries = [keywords]
+        if len(query_terms) > 3:
+            queries.append(" ".join(query_terms[:3]))
+        for query in queries:
             params = {
                 "action": "query",
                 "generator": "search",
-                "gsrsearch": keywords,
+                "gsrsearch": query,
                 "gsrnamespace": 6,
-                "gsrlimit": 10,
+                "gsrlimit": 20,
                 "prop": "imageinfo",
                 "iiprop": "url|size|mime|extmetadata",
                 "format": "json",
             }
-            resp = await self._client.get("https://commons.wikimedia.org/w/api.php", params=params)
-            resp.raise_for_status()
-            data = resp.json()
-
-            pages = data.get("query", {}).get("pages", {})
-            for page in pages.values():
-                ii = page.get("imageinfo", [{}])[0]
-                mime = ii.get("mime", "")
-                if not mime.startswith("video/"):
-                    continue
-                url = ii.get("url")
-                if not url:
-                    continue
-                # Prefer smaller files for faster download
-                size = ii.get("size", 0)
-                if size > 50_000_000:  # skip files > 50MB
-                    continue
-
-                self.logger.info(f"Found Wikimedia video: {url}")
-                return await self._download(url, output_path)
-        except Exception as e:
-            self.logger.warning(f"Wikimedia search failed: {e}")
+            resp = await self._get_with_retry(
+                "https://commons.wikimedia.org/w/api.php", params=params, timeout=45.0
+            )
+            if not resp:
+                continue
+            try:
+                pages = resp.json().get("query", {}).get("pages", {})
+                for page in pages.values():
+                    ii = page.get("imageinfo", [{}])[0]
+                    mime = ii.get("mime", "")
+                    url = ii.get("url")
+                    size = ii.get("size", 0)
+                    if not mime.startswith("video/") or not url or size > 120_000_000:
+                        continue
+                    self.logger.info(f"Found Wikimedia video: {url}")
+                    downloaded = await self._download(url, output_path)
+                    if downloaded:
+                        return downloaded
+            except (ValueError, KeyError, TypeError) as exc:
+                self.logger.warning(f"Could not parse Wikimedia response: {exc}")
         return None
 
     async def _search_archive(self, keywords: str, output_path: Path) -> Path | None:
-        """Search Internet Archive for video files."""
-        try:
-            search_url = "https://archive.org/advancedsearch.php"
+        """Search Internet Archive with broader retries and bounded metadata lookups."""
+        terms = keywords.split()
+        query_variants = [
+            " AND ".join(terms[:5]) if terms else "documentary",
+            " OR ".join(terms[:4]) if terms else "documentary",
+        ]
+        seen_ids = set()
+        for terms_query in query_variants:
             params = {
-                "q": f'mediatype:movies AND ({keywords.replace(" ", " OR ")})',
+                "q": f"mediatype:movies AND ({terms_query})",
                 "fl[]": ["identifier", "title"],
-                "rows": 5,
+                "rows": 12,
                 "output": "json",
             }
-            resp = await self._client.get(search_url, params=params)
-            resp.raise_for_status()
-            docs = resp.json().get("response", {}).get("docs", [])
-
+            resp = await self._get_with_retry(
+                "https://archive.org/advancedsearch.php", params=params, timeout=90.0
+            )
+            if not resp:
+                continue
+            try:
+                docs = resp.json().get("response", {}).get("docs", [])
+            except ValueError:
+                continue
             for doc in docs:
                 ident = doc.get("identifier")
-                if not ident:
+                if not ident or ident in seen_ids:
                     continue
-                meta_resp = await self._client.get(f"https://archive.org/metadata/{ident}")
-                meta = meta_resp.json()
-                for f in meta.get("files", []):
-                    name = f.get("name", "")
+                seen_ids.add(ident)
+                meta_resp = await self._get_with_retry(
+                    f"https://archive.org/metadata/{ident}", timeout=60.0
+                )
+                if not meta_resp:
+                    continue
+                try:
+                    files = meta_resp.json().get("files", [])
+                except ValueError:
+                    continue
+                candidates = []
+                for item in files:
+                    name = item.get("name", "")
                     if not name.lower().endswith((".mp4", ".webm", ".ogv", ".mov")):
                         continue
-                    size = f.get("size", 0)
-                    if isinstance(size, str):
-                        size = int(size) if size.isdigit() else 0
-                    if size > 50_000_000:
-                        continue
+                    size = item.get("size", 0)
+                    size = int(size) if str(size).isdigit() else 0
+                    if size and size <= 120_000_000:
+                        candidates.append((size, name))
+                for _, name in sorted(candidates):
                     url = f"https://archive.org/download/{ident}/{name}"
                     self.logger.info(f"Found Archive video: {url}")
-                    result = await self._download(url, output_path)
-                    if result:
-                        return result
-        except Exception as e:
-            self.logger.warning(f"Archive search failed: {e}")
+                    downloaded = await self._download(url, output_path)
+                    if downloaded:
+                        return downloaded
         return None
 
     async def _download(self, url: str, output_path: Path) -> Path | None:
         """Download a video file from URL."""
         try:
-            async with self._client.stream("GET", url) as resp:
+            async with self._client.stream("GET", url, timeout=httpx.Timeout(120.0)) as resp:
                 resp.raise_for_status()
                 with open(output_path, "wb") as f:
-                    async for chunk in resp.aiter_bytes(chunk_size=8192):
+                    async for chunk in resp.aiter_bytes(chunk_size=65536):
                         f.write(chunk)
             if output_path.exists() and output_path.stat().st_size > 1000:
                 self.logger.info(f"Downloaded: {output_path} ({output_path.stat().st_size} bytes)")
