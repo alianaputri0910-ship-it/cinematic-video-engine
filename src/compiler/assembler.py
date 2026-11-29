@@ -148,7 +148,7 @@ async def assemble(scenes: List[Scene], output_dir: Path, config: Config, subtit
             inputs += ["-f", "lavfi", "-i", "sine=frequency=1450:sample_rate=48000:duration=0.22"]
             graph = (
                 "[0:a]lowpass=f=320,volume=0.18[room];"
-                "[1:a]afade=t=out:st=0.02:d=0.20,adelay=1100|1100,volume=0.12[glass];"
+                "[1:a]afade=t=out:st=0.02:d=0.20,adelay=1100,volume=0.12[glass];"
                 f"[room][glass]amix=inputs=2:duration=longest,atrim=duration={duration:.3f}[a]"
             )
             inputs += ["-filter_complex", graph, "-map", "[a]"]
@@ -159,8 +159,8 @@ async def assemble(scenes: List[Scene], output_dir: Path, config: Config, subtit
             ]
             graph = (
                 "[0:a]lowpass=f=320,volume=0.14[room];"
-                "[1:a]afade=t=out:st=0.02:d=0.11,adelay=1300|1300,volume=0.13[n1];"
-                "[2:a]afade=t=out:st=0.02:d=0.11,adelay=1550|1550,volume=0.11[n2];"
+                "[1:a]afade=t=out:st=0.02:d=0.11,adelay=1300,volume=0.13[n1];"
+                "[2:a]afade=t=out:st=0.02:d=0.11,adelay=1550,volume=0.11[n2];"
                 f"[room][n1][n2]amix=inputs=3:duration=longest,atrim=duration={duration:.3f}[a]"
             )
             inputs += ["-filter_complex", graph, "-map", "[a]"]
