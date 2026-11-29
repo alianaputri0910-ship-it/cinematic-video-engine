@@ -118,10 +118,11 @@ class NarrativePipeline:
                 scene.word_timings = audio_result.word_timings
                 scene.audio_done = True
 
-                target_duration = max(
-                    audio_result.duration_ms / 1000.0,
-                    scene.estimated_duration,
-                )
+                # Narration is the single timing master. Do not pad every
+                # short paragraph to the 5-second estimate: that creates
+                # cumulative silent gaps and can make the final master drift
+                # far beyond the spoken script.
+                target_duration = max(1.0, audio_result.duration_ms / 1000.0)
                 video_result = await video.generate(
                     scene.visual_prompt, target_duration, video_path
                 )
