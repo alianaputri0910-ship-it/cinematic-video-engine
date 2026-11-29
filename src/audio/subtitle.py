@@ -25,7 +25,7 @@ def generate_ass(scenes: List[Scene], config: Config, output_path: Path) -> Path
         "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        f"Style: Default,{config.subtitle_font},{config.subtitle_font_size},&H00{config.subtitle_color},&H00{config.subtitle_color},&H00{config.subtitle_outline_color},&H00000000,0,0,0,0,100,100,0,0,1,{config.subtitle_outline_width},1,2,30,30,40,1",
+        f"Style: Default,{config.subtitle_font},{config.subtitle_font_size},&H00{config.subtitle_color},&H00{config.subtitle_color},&H00{config.subtitle_outline_color},&H00000000,0,0,0,0,100,100,0,0,1,{config.subtitle_outline_width},1,2,48,48,58,1",
         "",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
