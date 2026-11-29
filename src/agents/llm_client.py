@@ -98,13 +98,18 @@ class RuleBasedClient:
         self.config = config
 
     async def complete(self, system_prompt: str, user_prompt: str, temperature: float = 0.7) -> str:
-        # Extract the raw text from user_prompt
+        # Extract only the actual script; parser metadata must never be narrated.
         text = user_prompt
         if "Raw research text:" in text:
-            text = text.split("Raw research text:")[-1].strip()
+            text = text.split("Raw research text:")[-1]
+        text = text.split("Maximum scenes:")[0].strip()
 
-        # Split into paragraphs
+        # Split into paragraphs and discard production headings/title cards.
         paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
+        paragraphs = [
+            p for p in paragraphs
+            if not p.upper().startswith(("BABAK ", "GLITCH IN THE MATRIX", "DARK ATLAS"))
+        ]
         if not paragraphs:
             paragraphs = [p.strip() for p in text.split("\n") if p.strip()]
         if not paragraphs:
