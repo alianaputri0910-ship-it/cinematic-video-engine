@@ -46,10 +46,14 @@ async def assemble(scenes: List[Scene], output_dir: Path, config: Config, subtit
             )
             previous = output_label
             cumulative += durations[i]
+        # xfade overlaps picture; restore the overlapped time with a final
+        # held frame so the complete narration is never shortened.
+        hold = transition * (len(normalized) - 1)
+        graph.append(f"{previous}tpad=stop_mode=clone:stop_duration={hold:.3f}[vout]")
         args = [ffmpeg, "-y"]
         for clip in normalized:
             args += ["-i", str(clip)]
-        args += ["-filter_complex", ";".join(graph), "-map", previous,
+        args += ["-filter_complex", ";".join(graph), "-map", "[vout]",
                  "-an", "-c:v", "libx264", "-preset", "medium", "-crf", "18",
                  "-pix_fmt", "yuv420p", str(concat_output)]
     rc, _, stderr = await run_ffmpeg(args)
