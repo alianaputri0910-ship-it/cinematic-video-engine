@@ -35,7 +35,7 @@ STOP_WORDS = {
 USER_AGENT = "cinematic-video-engine/1.0 (contact@example.com)"
 
 
-def extract_keywords(prompt: str, max_keywords: int = 4) -> str:
+def extract_keywords(prompt: str, max_keywords: int = 7) -> str:
     """Extract search keywords from a visual prompt."""
     words = re.findall(r"[a-zA-Z]+", prompt.lower())
     keywords = [w for w in words if w not in STOP_WORDS and len(w) > 2]
@@ -99,12 +99,12 @@ class StockVideoProvider:
         except asyncio.TimeoutError:
             self.logger.warning("Archive search timed out")
 
-        # Last resort: use mock provider
-        self.logger.warning("No stock video found, falling back to mock provider")
-        from src.video.mock_provider import MockVideoProvider
-        mock = MockVideoProvider(self.config)
+        # Never silently substitute a flat-color mock for real footage.
         source_path.unlink(missing_ok=True)
-        return await mock.generate(prompt, duration_seconds, output_path)
+        raise RuntimeError(
+            f"No suitable free stock footage found for scene prompt: {prompt[:180]}. "
+            "Render stopped rather than producing placeholder visuals."
+        )
 
     async def _search_wikimedia(self, keywords: str, output_path: Path) -> Path | None:
         """Search Wikimedia Commons for video files."""
@@ -213,10 +213,9 @@ class StockVideoProvider:
         rc, stdout, stderr = await run_ffmpeg(args)
         if rc != 0:
             self.logger.warning(f"Normalize failed: {stderr[-300:]}")
-            # Fall back to mock
-            from src.video.mock_provider import MockVideoProvider
-            mock = MockVideoProvider(self.config)
-            return await mock.generate("", duration_seconds, output_path)
+            raise RuntimeError(
+                f"Stock footage normalization failed; refusing placeholder output: {stderr[-300:]}"
+            )
         duration_ms = int(duration_seconds * 1000)
         return VideoResult(file=str(output_path), duration_ms=duration_ms, provider="stock")
 
