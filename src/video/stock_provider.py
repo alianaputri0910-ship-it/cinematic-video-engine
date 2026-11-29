@@ -155,9 +155,11 @@ class StockVideoProvider:
                     mime = ii.get("mime", "")
                     url = ii.get("url")
                     size = ii.get("size", 0)
-                    if not mime.startswith("video/") or not url or size > 120_000_000:
+                    title = page.get("title", "")
+                    if (not mime.startswith("video/") or not url or size > 120_000_000
+                            or not self._title_matches(title, keywords)):
                         continue
-                    self.logger.info(f"Found Wikimedia video: {url}")
+                    self.logger.info(f"Found relevant Wikimedia video: {title}")
                     downloaded = await self._download(url, output_path)
                     if downloaded:
                         return downloaded
@@ -204,24 +206,53 @@ class StockVideoProvider:
                 except ValueError:
                     continue
                 candidates = []
+                title = doc.get("title", "")
                 for item in files:
                     name = item.get("name", "")
                     if not name.lower().endswith((".mp4", ".webm", ".ogv", ".mov")):
                         continue
                     size = item.get("size", 0)
                     size = int(size) if str(size).isdigit() else 0
-                    if size and size <= 120_000_000:
+                    # Reject unrelated records (concerts, anime, music, etc.)
+                    # even when Archive's full-text search returns them.
+                    if (size and size <= 120_000_000
+                            and self._title_matches(f"{title} {name}", keywords)):
                         candidates.append((size, name))
                 for _, name in sorted(candidates):
                     url = f"https://archive.org/download/{ident}/{name}"
-                    self.logger.info(f"Found Archive video: {url}")
+                    self.logger.info(f"Found relevant Archive video: {title} / {name}")
                     downloaded = await self._download(url, output_path)
                     if downloaded:
                         return downloaded
         return None
 
+    @staticmethod
+    def _title_matches(title: str, keywords: str) -> bool:
+        """Require visible subject overlap; avoid arbitrary full-text search hits."""
+        title_words = set(re.findall(r"[a-z0-9]+", title.lower()))
+        query_words = set(re.findall(r"[a-z0-9]+", keywords.lower()))
+        aliases = {
+            "countryside": {"country", "rural", "countryside"},
+            "rural": {"country", "road", "rural"},
+            "countryside": {"country", "rural"},
+            "phone": {"mobile", "telephone", "smartphone", "phone"},
+            "glass": {"glass", "shard", "broken"},
+            "japanese": {"japan", "tokyo", "japanese"},
+            "corridor": {"hallway", "corridor", "tunnel"},
+            "glitch": {"glitch", "digital", "computer", "signal"},
+            "memory": {"memory", "brain", "neural"},
+        }
+        expanded = set(query_words)
+        for word in query_words:
+            expanded.update(aliases.get(word, set()))
+        # Ignore vague mood words: a match must identify the subject.
+        generic = {"mysterious", "real", "world", "blue", "atmospheric", "fog",
+                   "cinematic", "documentary", "night", "dark", "subtle"}
+        specific = expanded - generic
+        return bool(title_words & specific)
+
     async def _download(self, url: str, output_path: Path) -> Path | None:
-        """Download a video file from URL."""
+        """Download only a valid media file with an actual video stream."""
         try:
             async with self._client.stream("GET", url, timeout=httpx.Timeout(120.0)) as resp:
                 resp.raise_for_status()
@@ -229,8 +260,19 @@ class StockVideoProvider:
                     async for chunk in resp.aiter_bytes(chunk_size=65536):
                         f.write(chunk)
             if output_path.exists() and output_path.stat().st_size > 1000:
-                self.logger.info(f"Downloaded: {output_path} ({output_path.stat().st_size} bytes)")
-                return output_path
+                ffprobe = self.config.ffprobe_path
+                proc = await asyncio.create_subprocess_exec(
+                    ffprobe, "-v", "error", "-select_streams", "v:0",
+                    "-show_entries", "stream=codec_type", "-of", "default=nw=1:nk=1",
+                    str(output_path),
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                )
+                stdout, _ = await proc.communicate()
+                if proc.returncode == 0 and b"video" in stdout:
+                    self.logger.info(f"Downloaded valid video: {output_path} ({output_path.stat().st_size} bytes)")
+                    return output_path
+                self.logger.warning(f"Rejected download without a readable video stream: {url}")
+                output_path.unlink(missing_ok=True)
         except Exception as e:
             self.logger.warning(f"Download failed: {e}")
             if output_path.exists():
