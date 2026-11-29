@@ -130,15 +130,77 @@ async def assemble(scenes: List[Scene], output_dir: Path, config: Config, subtit
     if rc != 0:
         raise RuntimeError(f"Atmospheric bed generation failed: {stderr[-500:]}")
 
-    # 6. Mix narration with the low-level original score.
+    # 6. Build quiet scene-aware ambience and small story-specific cues.
+    ambience_files = []
+    scene_offset = 0.0
+    for scene in scenes:
+        duration = max(0.25, scene.audio_duration_ms / 1000.0)
+        narration = scene.narration_text.lower()
+        amb_path = tmp_dir / f"ambience_{scene.index:03d}.m4a"
+        inputs = [
+            ffmpeg, "-y", "-f", "lavfi", "-i",
+            f"anoisesrc=color=pink:sample_rate=48000:amplitude=0.035:duration={duration:.3f}",
+        ]
+        if any(word in narration for word in ("jalan", "mobil", "pengemudi", "perjalanan")):
+            graph = "[0:a]lowpass=f=180,volume=0.42,afade=t=in:st=0:d=1[a]"
+            inputs += ["-filter_complex", graph, "-map", "[a]"]
+        elif any(word in narration for word in ("gelas", "pecah", "pecahan")):
+            inputs += ["-f", "lavfi", "-i", "sine=frequency=1450:sample_rate=48000:duration=0.22"]
+            graph = (
+                "[0:a]lowpass=f=320,volume=0.18[room];"
+                "[1:a]afade=t=out:st=0.02:d=0.20,adelay=1100|1100,volume=0.12[glass];"
+                f"[room][glass]amix=inputs=2:duration=longest,atrim=duration={duration:.3f}[a]"
+            )
+            inputs += ["-filter_complex", graph, "-map", "[a]"]
+        elif any(word in narration for word in ("pesan", "ponsel", "notifikasi", "telepon")):
+            inputs += [
+                "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000:duration=0.13",
+                "-f", "lavfi", "-i", "sine=frequency=1175:sample_rate=48000:duration=0.13",
+            ]
+            graph = (
+                "[0:a]lowpass=f=320,volume=0.14[room];"
+                "[1:a]afade=t=out:st=0.02:d=0.11,adelay=1300|1300,volume=0.13[n1];"
+                "[2:a]afade=t=out:st=0.02:d=0.11,adelay=1550|1550,volume=0.11[n2];"
+                f"[room][n1][n2]amix=inputs=3:duration=longest,atrim=duration={duration:.3f}[a]"
+            )
+            inputs += ["-filter_complex", graph, "-map", "[a]"]
+        else:
+            graph = (
+                "[0:a]lowpass=f=260,volume=0.20,"
+                f"afade=t=in:st=0:d=1,afade=t=out:st={max(0.0, duration-1.5):.3f}:d=1[a]"
+            )
+            inputs += ["-filter_complex", graph, "-map", "[a]"]
+        inputs += ["-t", f"{duration:.3f}", "-c:a", "aac", "-b:a", "96k", str(amb_path)]
+        rc, _, stderr = await run_ffmpeg(inputs)
+        if rc != 0:
+            raise RuntimeError(f"Scene ambience generation failed for {scene.id}: {stderr[-300:]}")
+        ambience_files.append(amb_path)
+        scene_offset += duration
+
+    ambience_list = tmp_dir / "ambience_concat.txt"
+    ambience_list.write_text(
+        "\n".join(f"file '{p.resolve()}'" for p in ambience_files), encoding="utf-8"
+    )
+    ambience_track = tmp_dir / "ambience_track.m4a"
+    args = [
+        ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(ambience_list),
+        "-c:a", "aac", "-b:a", "96k", str(ambience_track),
+    ]
+    rc, _, stderr = await run_ffmpeg(args)
+    if rc != 0:
+        raise RuntimeError(f"Scene ambience concat failed: {stderr[-400:]}")
+
+    # 7. Mix narration, original score and quiet scene-aware sound design.
     mixed_audio = tmp_dir / "mixed_audio.m4a"
     mix_filter = (
         "[0:a]volume=1.0[narr];[1:a]volume=0.30[bed];"
-        "[narr][bed]amix=inputs=2:duration=first:dropout_transition=2,"
+        "[2:a]volume=0.35[amb];"
+        "[narr][bed][amb]amix=inputs=3:duration=first:dropout_transition=2,"
         "alimiter=limit=0.95[a]"
     )
     args = [
         ffmpeg, "-y", "-i", str(audio_track), "-i", str(bed_path),
+        "-i", str(ambience_track),
         "-filter_complex", mix_filter, "-map", "[a]",
         "-c:a", "aac", "-b:a", "192k", str(mixed_audio),
     ]
