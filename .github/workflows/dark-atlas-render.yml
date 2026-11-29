@@ -21,7 +21,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: dark-atlas-render
+  group: dark-atlas-render-v2
   cancel-in-progress: false
 jobs:
   render:
