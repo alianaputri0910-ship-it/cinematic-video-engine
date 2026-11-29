@@ -16,6 +16,7 @@ on:
       - 'src/compiler/normalizer.py'
       - 'src/audio/subtitle.py'
       - 'src/agents/prompt_builder.py'
+      - 'src/agents/llm_client.py'
       - '.github/workflows/dark-atlas-render.yml'
 permissions:
   contents: read
