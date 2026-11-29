@@ -11,6 +11,10 @@ on:
       - 'episodes/current.txt'
       - 'src/audio/edge_tts_provider.py'
       - 'src/video/stock_provider.py'
+      - 'src/pipelines/narrative_pipeline.py'
+      - 'src/compiler/assembler.py'
+      - 'src/compiler/normalizer.py'
+      - 'src/audio/subtitle.py'
       - '.github/workflows/dark-atlas-render.yml'
 permissions:
   contents: read
@@ -44,16 +48,48 @@ jobs:
           FFMPEG_PATH: ffmpeg
           FFPROBE_PATH: ffprobe
           SUBTITLE_FONT: DejaVu Sans
-          SUBTITLE_FONT_SIZE: '24'
+          SUBTITLE_FONT_SIZE: '22'
           MAX_SCENES: ${{ inputs.max_scenes || '40' }}
         run: |
           ARGS=()
           if [ "$MAX_SCENES" != "0" ]; then ARGS+=(--max-scenes "$MAX_SCENES"); fi
           python -m src.main generate episodes/current.txt -o output --tts edge --video stock --language id --subtitles "${ARGS[@]}"
-      - name: Verify MP4
+      - name: Quality control — video, audio, duration and sync
         run: |
-          test -s output/final_video.mp4
-          ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1 output/final_video.mp4
+          python - <<'PY'
+          import glob, json, subprocess, sys
+          def probe(path):
+              raw = subprocess.check_output([
+                  "ffprobe", "-v", "error", "-show_streams", "-show_format",
+                  "-of", "json", path
+              ], text=True)
+              return json.loads(raw)
+          final = probe("output/final_video.mp4")
+          streams = final.get("streams", [])
+          video = next((s for s in streams if s.get("codec_type") == "video"), None)
+          audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
+          if not video or not audio:
+              sys.exit("QC FAIL: MP4 must contain both video and audio streams")
+          if (video.get("width"), video.get("height")) != (1920, 1080):
+              sys.exit("QC FAIL: expected 1920x1080 landscape video")
+          if video.get("r_frame_rate") != "30/1":
+              sys.exit("QC FAIL: expected 30 fps")
+          final_duration = float(final["format"]["duration"])
+          voice_files = glob.glob("output/.tmp/audio_*.mp3")
+          if not voice_files:
+              sys.exit("QC FAIL: no scene narration audio files found")
+          expected = 0.0
+          for path in voice_files:
+              data = probe(path)
+              expected += float(data["format"]["duration"])
+          print(f"Final video: {final_duration:.2f}s")
+          print(f"Total narration: {expected:.2f}s across {len(voice_files)} scenes")
+          if final_duration < expected - 2.0:
+              sys.exit("QC FAIL: final video truncates narration")
+          if final_duration > expected + max(12.0, expected * 0.08):
+              sys.exit("QC FAIL: unexplained excess duration")
+          print("QC PASS: 16:9, 1080p, 30fps, audio present, narration duration preserved")
+          PY
       - name: Upload MP4 and audio
         uses: actions/upload-artifact@v4
         with:
