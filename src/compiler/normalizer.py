@@ -15,7 +15,7 @@ async def normalize_clip(input_path: Path, output_path: Path, config: Config) ->
     ffmpeg = await resolve_ffmpeg(config.ffmpeg_path)
     args = [
         ffmpeg, "-y", "-i", str(input_path),
-        "-vf", "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30",
+        "-vf", "scale=2200:1238:force_original_aspect_ratio=increase,crop=2200:1238,zoompan=z='min(zoom+0.00008,1.04)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1920x1080:fps=30,setsar=1",
         "-c:v", "libx264", "-preset", "medium", "-crf", "18",
         "-c:a", "aac", "-ar", "48000", "-ac", "2",
         "-movflags", "+faststart",
