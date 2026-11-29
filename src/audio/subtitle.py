@@ -42,26 +42,33 @@ def generate_ass(scenes: List[Scene], config: Config, output_path: Path) -> Path
             offset_ms += scene.audio_duration_ms or int(scene.estimated_duration * 1000)
             continue
 
-        # Word-by-word karaoke: group words into subtitle lines (max ~8 words per line)
+        # Documentary-style phrase captions: compact, readable and timed
+        # from the actual TTS word boundaries, without karaoke highlighting.
         words = scene.word_timings
-        chunk_size = 8
-        for chunk_start in range(0, len(words), chunk_size):
-            chunk = words[chunk_start:chunk_start + chunk_size]
-            if not chunk:
-                continue
+        chunk = []
+        for word in words:
+            chunk.append(word)
+            token = word.get("word", "")
+            boundary = bool(__import__("re").search(r"[.!?;,:]$", token))
+            if len(chunk) >= 7 or boundary:
+                line_start_ms = offset_ms + chunk[0]["start_ms"]
+                line_end_ms = offset_ms + chunk[-1]["end_ms"]
+                caption = " ".join(w.get("word", "") for w in chunk).strip()
+                start = _ms_to_ass_time(line_start_ms)
+                end = _ms_to_ass_time(line_end_ms)
+                lines.append(
+                    f"Dialogue: 0,{start},{end},Default,,0,0,0,,{caption}"
+                )
+                chunk = []
+        if chunk:
             line_start_ms = offset_ms + chunk[0]["start_ms"]
             line_end_ms = offset_ms + chunk[-1]["end_ms"]
-
-            # Build karaoke text with \k tags
-            karaoke_parts = []
-            for w in chunk:
-                dur_cs = max(1, (w["end_ms"] - w["start_ms"]) // 10)  # centiseconds
-                karaoke_parts.append(f"{{\\k{dur_cs}}}{w['word']}")
-
-            text = " ".join(karaoke_parts)
+            caption = " ".join(w.get("word", "") for w in chunk).strip()
             start = _ms_to_ass_time(line_start_ms)
             end = _ms_to_ass_time(line_end_ms)
-            lines.append(f"Dialogue: 0,{start},{end},Default,,0,0,0,,{text}")
+            lines.append(
+                f"Dialogue: 0,{start},{end},Default,,0,0,0,,{caption}"
+            )
 
         offset_ms += scene.audio_duration_ms or int(scene.estimated_duration * 1000)
 
