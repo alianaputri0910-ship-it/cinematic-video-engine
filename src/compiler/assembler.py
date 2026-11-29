@@ -27,14 +27,34 @@ async def assemble(scenes: List[Scene], output_dir: Path, config: Config, subtit
     clips = [Path(s.video_file) for s in scenes if s.video_file]
     normalized = await normalize_all(clips, tmp_dir / "normalized", config)
 
-    # 2. Concatenate clips
-    concat_list = tmp_dir / "concat_list.txt"
-    concat_list.write_text("\n".join(f"file '{p.resolve()}'" for p in normalized), encoding="utf-8")
+    # 2. Join scenes with short cross-dissolves instead of abrupt hard cuts.
     concat_output = tmp_dir / "concat.mp4"
-    args = [ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(concat_output)]
+    if len(normalized) == 1:
+        args = [ffmpeg, "-y", "-i", str(normalized[0]), "-c", "copy", str(concat_output)]
+    else:
+        durations = [await probe_duration(str(p), config.ffprobe_path) for p in normalized]
+        transition = 0.45
+        graph = []
+        cumulative = durations[0]
+        previous = "[0:v]"
+        for i in range(1, len(normalized)):
+            output_label = f"[v{i}]"
+            offset = max(0.0, cumulative - transition * i)
+            graph.append(
+                f"{previous}[{i}:v]xfade=transition=fade:duration={transition}:"
+                f"offset={offset:.3f}{output_label}"
+            )
+            previous = output_label
+            cumulative += durations[i]
+        args = [ffmpeg, "-y"]
+        for clip in normalized:
+            args += ["-i", str(clip)]
+        args += ["-filter_complex", ";".join(graph), "-map", previous,
+                 "-an", "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+                 "-pix_fmt", "yuv420p", str(concat_output)]
     rc, _, stderr = await run_ffmpeg(args)
     if rc != 0:
-        raise RuntimeError(f"FFmpeg concat failed: {stderr[-500:]}")
+        raise RuntimeError(f"FFmpeg crossfade assembly failed: {stderr[-500:]}")
 
     # 3. Generate ASS subtitles if enabled
     ass_path = None
@@ -82,13 +102,53 @@ async def assemble(scenes: List[Scene], output_dir: Path, config: Config, subtit
     if rc != 0:
         raise RuntimeError(f"FFmpeg audio concat failed: {stderr[-500:]}")
 
-    # 5. Mix video + audio
-    mixed_output = tmp_dir / "mixed.mp4"
-    args = [ffmpeg, "-y", "-i", str(concat_output), "-i", str(audio_track),
-            "-c:v", "copy", "-c:a", "aac", "-shortest", str(mixed_output)]
+    # 5. Generate an original, royalty-free atmospheric drone bed locally.
+    # No external music API or copyrighted track is used.
+    total_seconds = max(1.0, sum(s.audio_duration_ms for s in scenes) / 1000.0)
+    bed_path = tmp_dir / "atmospheric_bed.m4a"
+    fade_out_start = max(0.0, total_seconds - 6.0)
+    bed_filter = (
+        "[0:a]lowpass=f=190,volume=0.42[noise];"
+        "[1:a]volume=0.025[tone];"
+        "[noise][tone]amix=inputs=2:duration=longest,"
+        f"afade=t=in:st=0:d=3,afade=t=out:st={fade_out_start:.3f}:d=6[bed]"
+    )
+    args = [
+        ffmpeg, "-y",
+        "-f", "lavfi", "-i",
+        f"anoisesrc=color=brown:sample_rate=48000:amplitude=0.12:duration={total_seconds:.3f}",
+        "-f", "lavfi", "-i",
+        f"sine=frequency=52:sample_rate=48000:duration={total_seconds:.3f}",
+        "-filter_complex", bed_filter, "-map", "[bed]",
+        "-c:a", "aac", "-b:a", "160k", str(bed_path),
+    ]
     rc, _, stderr = await run_ffmpeg(args)
     if rc != 0:
-        raise RuntimeError(f"FFmpeg mix failed: {stderr[-500:]}")
+        raise RuntimeError(f"Atmospheric bed generation failed: {stderr[-500:]}")
+
+    # 6. Mix narration with the low-level original score.
+    mixed_audio = tmp_dir / "mixed_audio.m4a"
+    mix_filter = (
+        "[0:a]volume=1.0[narr];[1:a]volume=0.30[bed];"
+        "[narr][bed]amix=inputs=2:duration=first:dropout_transition=2,"
+        "alimiter=limit=0.95[a]"
+    )
+    args = [
+        ffmpeg, "-y", "-i", str(audio_track), "-i", str(bed_path),
+        "-filter_complex", mix_filter, "-map", "[a]",
+        "-c:a", "aac", "-b:a", "192k", str(mixed_audio),
+    ]
+    rc, _, stderr = await run_ffmpeg(args)
+    if rc != 0:
+        raise RuntimeError(f"Audio mix failed: {stderr[-500:]}")
+
+    # 7. Mix final video + complete audio.
+    mixed_output = tmp_dir / "mixed.mp4"
+    args = [ffmpeg, "-y", "-i", str(concat_output), "-i", str(mixed_audio),
+            "-c:v", "copy", "-c:a", "copy", "-shortest", str(mixed_output)]
+    rc, _, stderr = await run_ffmpeg(args)
+    if rc != 0:
+        raise RuntimeError(f"FFmpeg mux failed: {stderr[-500:]}")
 
     # 6. Burn subtitles
     final_output = output_dir / "final_video.mp4"
