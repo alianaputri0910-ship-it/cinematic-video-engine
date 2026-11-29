@@ -1,59 +1,74 @@
-"""Prompt builder — enhance visual prompts with cinematic directives."""
+"""Prompt builder — scene-specific cinematic visual direction."""
 
 from typing import List
 from src.models.scene import Scene
 
-# Base cinematic suffix appended to every visual prompt
 CINEMATIC_SUFFIX = (
-    "cinematic 16:9 widescreen, professional color grading, film grain, "
-    "depth of field, high production value, broadcast quality, 4K resolution"
+    "photorealistic cinematic documentary, 16:9 widescreen, "
+    "cold blue-grey color palette, restrained warm practical lights, "
+    "volumetric atmosphere, realistic production design, subtle film grain, "
+    "natural depth of field, high contrast but preserved shadow detail"
 )
 
-# Motion keywords to ensure non-static output
-MOTION_KEYWORDS = [
-    "slow camera pan", "gentle dolly movement", "tracking shot",
-    "parallax motion", "subtle zoom", "atmospheric drift",
+LIGHTING_PRESETS = [
+    "moody moonlight and practical headlights",
+    "dramatic motivated side lighting",
+    "soft overcast daylight with cool shadows",
+    "low-key tungsten practical lighting",
+    "cold dawn haze with subtle warm highlights",
 ]
 
-# Lighting presets for variety
-LIGHTING_PRESETS = [
-    "golden hour lighting", "dramatic side lighting", "soft diffused light",
-    "neon accent lighting", "natural daylight", "moody backlight",
+# Map Indonesian narration beats to concrete, searchable English visual scenes.
+SCENE_CUES = [
+    (("pedesaan", "pengemudi", "perjalanan", "jalan", "mobil", "tikungan"),
+     "English countryside at night, narrow rural road between dark hedgerows and fields, lone car headlights cutting through drifting fog, cinematic tracking shot from behind"),
+    (("gelas", "pecah", "pecahan", "dapur"),
+     "quiet modern kitchen at night, broken drinking glass shards scattered across tiled floor, intact matching glass on kitchen counter, macro close-up and slow camera push"),
+    (("jepang", "pelajar", "pesan", "ponsel", "telepon", "notifikasi"),
+     "Japanese student alone in a dim Tokyo apartment at night, close-up smartphone glowing with an unread text message, rainy window reflections, over-shoulder cinematic shot"),
+    (("simulasi", "realitas", "glitch", "matrix", "dunia paralel"),
+     "surreal cinematic reality glitch, empty dark corridor with subtle digital signal distortion and light flicker, restrained visual effects, slow forward dolly"),
+    (("otak", "ingatan", "tidur", "stres", "perhatian"),
+     "cinematic macro visualization of human neural pathways and memory fragments, dark scientific documentary atmosphere, slow drifting camera"),
+    (("hutan", "kabut", "pepohonan"),
+     "dense forest at blue hour, towering trees disappearing into rolling ground fog, a faint warm light in the distance, slow lateral tracking shot"),
+    (("rumah", "malam", "ruangan", "sendiri"),
+     "isolated house interior at night, one warm practical lamp surrounded by cold blue shadows, quiet unsettling atmosphere, slow push-in"),
 ]
+
+DEFAULT_VISUAL = (
+    "mysterious real-world location at blue hour, atmospheric fog, "
+    "one subtle unexplained detail in the environment, cinematic establishing shot"
+)
 
 
 class PromptBuilder:
-    """Enhance raw visual prompts with cinematic directives."""
+    """Turn narration beats into specific cinematic scene prompts."""
 
     def __init__(self):
         self._lighting_index = 0
 
+    def _scene_direction(self, narration: str, fallback: str) -> str:
+        text = narration.lower()
+        for keywords, direction in SCENE_CUES:
+            if any(word in text for word in keywords):
+                return direction
+        # Keep an already meaningful English prompt; replace rule-based placeholders.
+        if fallback.lower().startswith("cinematic scene:"):
+            return DEFAULT_VISUAL
+        return fallback
+
     def enhance(self, prompt: str, scene_index: int = 0) -> str:
-        """Enhance a single visual prompt with cinematic directives."""
-        # Add motion if not already present
-        has_motion = any(kw in prompt.lower() for kw in ["pan", "dolly", "tracking", "zoom", "drift", "movement"])
-        if not has_motion:
-            motion = MOTION_KEYWORDS[scene_index % len(MOTION_KEYWORDS)]
-            prompt = f"{prompt}, {motion}"
-
-        # Add lighting if not already present
-        has_lighting = any(kw in prompt.lower() for kw in ["lighting", "golden hour", "dramatic", "soft light"])
-        if not has_lighting:
-            lighting = LIGHTING_PRESETS[scene_index % len(LIGHTING_PRESETS)]
-            prompt = f"{prompt}, {lighting}"
-
-        # Ensure 16:9 framing is mentioned
-        if "16:9" not in prompt and "widescreen" not in prompt.lower():
-            prompt = f"{prompt}, 16:9 widescreen framing"
-
-        # Append base cinematic suffix
-        if CINEMATIC_SUFFIX.split(",")[0] not in prompt.lower():
-            prompt = f"{prompt}, {CINEMATIC_SUFFIX}"
-
-        return prompt
+        lighting = LIGHTING_PRESETS[scene_index % len(LIGHTING_PRESETS)]
+        movement = (
+            "slow controlled camera push-in with subtle foreground parallax"
+            if scene_index % 2 == 0
+            else "slow lateral tracking pan with restrained handheld realism"
+        )
+        return f"{prompt}, {movement}, {lighting}, {CINEMATIC_SUFFIX}"
 
     def enhance_all(self, scenes: List[Scene]) -> List[Scene]:
-        """Enhance visual prompts for all scenes in place."""
         for scene in scenes:
-            scene.visual_prompt = self.enhance(scene.visual_prompt, scene.index)
+            base = self._scene_direction(scene.narration_text, scene.visual_prompt)
+            scene.visual_prompt = self.enhance(base, scene.index)
         return scenes
