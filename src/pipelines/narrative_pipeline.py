@@ -107,24 +107,31 @@ class NarrativePipeline:
             audio_path = tmp_dir / f"audio_{scene.id}.mp3"
             video_path = tmp_dir / f"video_{scene.id}.mp4"
 
-            # Run audio and video generation concurrently
+            # Narration is the master clock: synthesize first, then generate
+            # enough picture duration to cover the complete spoken scene.
             try:
-                audio_result, video_result = await asyncio.gather(
-                    tts.synthesize(scene.narration_text, language, audio_path),
-                    video.generate(scene.visual_prompt, scene.estimated_duration, video_path),
+                audio_result = await tts.synthesize(
+                    scene.narration_text, language, audio_path
                 )
-
                 scene.audio_file = audio_result.file
                 scene.audio_duration_ms = audio_result.duration_ms
                 scene.word_timings = audio_result.word_timings
                 scene.audio_done = True
 
+                target_duration = max(
+                    audio_result.duration_ms / 1000.0,
+                    scene.estimated_duration,
+                )
+                video_result = await video.generate(
+                    scene.visual_prompt, target_duration, video_path
+                )
                 scene.video_file = video_result.file
                 scene.video_duration_ms = video_result.duration_ms
                 scene.video_done = True
 
                 self.logger.info(
                     f"Scene {scene.id} done: audio={audio_result.duration_ms}ms, "
+                    f"video target={target_duration:.2f}s, "
                     f"video={video_result.duration_ms}ms"
                 )
             except Exception as e:
