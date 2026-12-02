@@ -1,0 +1,54 @@
+name: DARKATLAS.OFC — TikTok 35s
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install FFmpeg and fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Validate source assets
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          root = Path("assets/darkatlas-episode-001")
+          required = [root / f"scene-{i:02d}.jpg" for i in range(1, 7)]
+          required += [root / "atlas-01.mp3", Path("tiktok/DARKATLAS.OFC/episode-001/subtitles.srt")]
+          missing = [str(p) for p in required if not p.is_file() or p.stat().st_size == 0]
+          if missing:
+              raise SystemExit("Missing assets:\n" + "\n".join(missing))
+          PY
+      - name: Render vertical MP4
+        run: |
+          python scripts/render_tiktok.py --assets assets/darkatlas-episode-001 --subtitles tiktok/DARKATLAS.OFC/episode-001/subtitles.srt --output output/DARKATLAS.OFC-episode-001.mp4
+      - name: Quality control
+        run: |
+          python - <<'PY'
+          import json, subprocess
+          p = "output/DARKATLAS.OFC-episode-001.mp4"
+          d = json.loads(subprocess.check_output(["ffprobe","-v","error","-show_streams","-show_format","-of","json",p], text=True))
+          v = next((s for s in d["streams"] if s.get("codec_type") == "video"), None)
+          a = next((s for s in d["streams"] if s.get("codec_type") == "audio"), None)
+          if not v or not a: raise SystemExit("QC FAIL: audio/video stream missing")
+          if (v.get("width"),v.get("height")) != (1080,1920): raise SystemExit("QC FAIL: expected 1080x1920")
+          if v.get("r_frame_rate") != "30/1": raise SystemExit("QC FAIL: expected 30 fps")
+          duration = float(d["format"]["duration"])
+          if not 34.5 <= duration <= 35.5: raise SystemExit(f"QC FAIL: duration {duration:.2f}s")
+          print(f"QC PASS: {duration:.2f}s, vertical 1080x1920, 30fps, audio present")
+          PY
+      - name: Upload MP4
+        uses: actions/upload-artifact@v4
+        with:
+          name: DARKATLAS-OFC-TikTok-35s
+          path: output/DARKATLAS.OFC-episode-001.mp4
+          if-no-files-found: error
+          retention-days: 7
