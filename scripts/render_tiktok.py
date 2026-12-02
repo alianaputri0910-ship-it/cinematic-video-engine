@@ -66,10 +66,10 @@ def main():
             f"[{narration_index}:a]volume=1.0[narr];"
             f"[{ambience_index}:a]volume=0.13[amb];"
             "[narr][amb]amix=inputs=2:duration=first:dropout_transition=2,"
-            "alimiter=limit=0.95[aout]"
+            "apad=pad_dur=35,atrim=duration=35,alimiter=limit=0.95[aout]"
         )
     else:
-        filters.append(f"[{narration_index}:a]volume=1.0,alimiter=limit=0.95[aout]")
+        filters.append(f"[{narration_index}:a]volume=1.0,apad=pad_dur=35,atrim=duration=35,alimiter=limit=0.95[aout]")
 
     cmd += [
         "-filter_complex", ";".join(filters),
