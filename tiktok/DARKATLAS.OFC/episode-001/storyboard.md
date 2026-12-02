@@ -4,23 +4,23 @@
 - Warna: biru baja, hitam, kabut abu-abu, aksen merah tua
 - Gaya: dokumenter misteri sinematik, bukan rekaman sejarah autentik
 - Visual bersih tanpa tulisan; subtitle SRT dipasang saat render
+- Pergantian scene mengikuti makna kalimat narasi, bukan interval acak.
 
-| Waktu | Visual | Arahan kamera |
-|---|---|---|
-| 00:00–00:06 | Kota monumental bergaya neoklasik yang kosong, bulan tertutup awan, kabut di jalan | Slow push-in dari sudut tinggi |
-| 00:06–00:11 | Peta tua Eurasia di atas meja kayu, kompas dan cahaya lilin | Pan perlahan melintasi peta |
-| 00:11–00:17 | Reruntuhan batu raksasa di bawah bulan, suasana sunyi | Tilt-up dari tanah ke struktur |
-| 00:17–00:23 | Rumah besar terbengkalai dengan satu jendela merah menyala | Dolly-in halus |
-| 00:23–00:29 | Siluet berjubah di lorong bangunan monumental berkabut | Slow zoom, tahan siluet tetap samar |
-| 00:29–00:35 | Kota berkubah tenggelam dalam kabut malam | Pull-back perlahan, fade to black |
+| Scene | Timing target | Kalimat pemicu | Visual | Gerakan kamera |
+|---|---|---|---|---|
+| 01 | 00:00–00:05 | “Bayangin kalau sejarah yang kita pelajari selama ini ternyata bukan cerita lengkap.” | Kota monumental kosong diselimuti kabut | Slow push-in |
+| 02 | 00:05–00:10 | “Ada sebuah nama yang sering muncul di peta-peta lama: Tartaria.” | Peta tua Eurasia, kompas, cahaya lilin | Pan perlahan melintasi peta |
+| 03 | 00:10–00:17 | “Konon, wilayah ini pernah menjadi rumah bagi peradaban besar…” | Reruntuhan/bangunan batu monumental | Tilt-up memperlihatkan skala bangunan |
+| 04 | 00:17–00:23 | “Lalu muncul teori mengerikan: peradaban itu sengaja dihapus dari sejarah.” | Bangunan terbengkalai, jendela merah, suasana mencekam | Dolly-in halus |
+| 05 | 00:23–00:30 | “Tapi benarkah ada rahasia besar… atau potongan sejarah yang disalahartikan?” | Siluet di lorong monumental berkabut | Slow zoom, siluet tetap samar |
+| 06 | 00:30–00:35 | “Tartaria… misteri yang belum selesai.” | Kota berkubah tenggelam dalam kabut malam | Pull-back lalu fade to black |
 
-## Narasi
-Gunakan transcript pada script.txt. Subtitle dibuat terpisah dan harus diperiksa ulang terhadap audio final sebelum publikasi.
+## Sinkronisasi
+Timing di atas adalah peta edit awal untuk durasi target 35 detik. Setelah MP3 final tersedia, ukur durasi dan retime SRT serta titik pergantian scene berdasarkan waveform/jeda ucapan. Jangan mengklaim subtitle final sinkron sebelum audio MP3 aktual diperiksa.
 
 ## Asset paths
 - assets/darkatlas-episode-001/scene-01.jpg … scene-06.jpg
 - assets/darkatlas-episode-001/atlas-01.mp3
-- assets/darkatlas-episode-001/ambience.mp3 (opsional)
 
 ## Akurasi
 Tartaria adalah nama historis luas yang digunakan pada sejumlah peta Eropa untuk kawasan Asia bagian utara/tengah. Klaim tentang satu imperium teknologi global yang sengaja dihapus merupakan teori konspirasi modern dan bukan konsensus sejarah.
